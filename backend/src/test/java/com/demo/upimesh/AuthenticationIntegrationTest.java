@@ -11,9 +11,14 @@ import jakarta.servlet.http.Cookie;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
+import com.demo.upimesh.model.Account;
+import com.demo.upimesh.model.AccountRepository;
+
+import java.math.BigDecimal;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -30,6 +35,91 @@ class AuthenticationIntegrationTest {
 
     @Autowired private MockMvc mockMvc;
     @Autowired private ObjectMapper objectMapper;
+    @Autowired private AccountRepository accounts;
+
+    @Test
+    void authenticatedPaymentFlowsThroughMeshAndSettlesOnce() throws Exception {
+        String suffix = UUID.randomUUID().toString().replace("-", "").substring(0, 12);
+        String email = "flow-" + suffix + "@example.test";
+        String vpa = "flow-" + suffix + "@mesh";
+        String registrationBody = """
+                {
+                  "email": "%s",
+                  "fullName": "Flow Test",
+                  "vpa": "%s",
+                  "password": "a-Very-long-test-password"
+                }
+                """.formatted(email, vpa);
+
+        MvcResult registration = mockMvc.perform(post("/api/auth/register")
+                        .with(csrf())
+                        .contentType("application/json")
+                        .content(registrationBody))
+                .andExpect(status().isOk())
+                .andReturn();
+        MockHttpSession session =
+                (MockHttpSession) registration.getRequest().getSession(false);
+        assertNotNull(session);
+
+        Account sender = accounts.findById(vpa).orElseThrow();
+        sender.setBalance(new BigDecimal("500.00"));
+        accounts.saveAndFlush(sender);
+        BigDecimal receiverBalance =
+                accounts.findById("bob@demo").orElseThrow().getBalance();
+
+        mockMvc.perform(get("/api/server-key").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.algorithm").value("RSA-2048 / OAEP-SHA256"));
+
+        mockMvc.perform(post("/api/demo/send")
+                        .with(csrf())
+                        .session(session)
+                        .contentType("application/json")
+                        .content("""
+                                {
+                                  "receiverVpa": "bob@demo",
+                                  "amount": 100.00,
+                                  "pin": "1234",
+                                  "startDevice": "phone-alice"
+                                }
+                                """))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.packetId").isNotEmpty());
+
+        mockMvc.perform(post("/api/mesh/gossip")
+                        .with(csrf())
+                        .session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.transfers").value(4));
+
+        mockMvc.perform(post("/api/mesh/flush")
+                        .with(csrf())
+                        .session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.uploadsAttempted").value(1))
+                .andExpect(jsonPath("$.results[0].outcome").value("SETTLED"));
+
+        assertEquals(new BigDecimal("400.00"),
+                accounts.findById(vpa).orElseThrow().getBalance());
+        assertEquals(receiverBalance.add(new BigDecimal("100.00")),
+                accounts.findById("bob@demo").orElseThrow().getBalance());
+
+        mockMvc.perform(get("/api/accounts").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].vpa").value(vpa));
+
+        mockMvc.perform(get("/api/transactions").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(1))
+                .andExpect(jsonPath("$[0].status").value("SETTLED"));
+
+        mockMvc.perform(post("/api/mesh/reset")
+                        .with(csrf())
+                        .session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("mesh and idempotency cache cleared"));
+    }
 
     @Test
     void registrationCreatesAccountAndProtectsPrivateApi() throws Exception {

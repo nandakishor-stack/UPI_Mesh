@@ -1,4 +1,8 @@
 {
     "java.compile.nullAnalysis.mode": "automatic",
-    "java.configuration.updateBuildConfiguration": "interactive"
+    "java.configuration.updateBuildConfiguration": "interactive",
+    "terminal.integrated.env.windows": {
+        "JAVA_HOME": "C:\\Users\\nanda\\.jdk\\jdk-25.0.2",
+        "Path": "C:\\Users\\nanda\\.jdk\\jdk-25.0.2\\bin;${env:Path}"
+    }
 }

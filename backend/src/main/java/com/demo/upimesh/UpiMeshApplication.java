@@ -11,7 +11,8 @@ import org.springframework.boot.autoconfigure.domain.EntityScan;
  *   ./mvnw spring-boot:run        (Linux/Mac)
  *   mvnw.cmd spring-boot:run      (Windows)
  *
- * Then open http://localhost:8080
+ * Start the frontend separately and open http://localhost:5173.
+ * The backend API is available at http://localhost:8080.
  */
 @SpringBootApplication
 @EntityScan("com.demo.upimesh.model")
